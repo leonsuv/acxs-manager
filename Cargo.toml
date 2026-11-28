@@ -1,7 +1,13 @@
 [package]
 name = "acxs-manager"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
+description = "Open-source Assetto Corsa Content Manager alternative in Rust & Tauri v2 with mod management, CSP & Sol/Pure WeatherFX config, 3D KN5 showroom, server manager, and live telemetry."
+repository = "https://github.com/leonsuv/acxs-manager"
+homepage = "https://github.com/leonsuv/acxs-manager/releases/latest"
+readme = "README.md"
+keywords = ["assetto-corsa", "sim-racing", "mod-manager", "telemetry", "tauri"]
+categories = ["games", "gui"]
 
 [dependencies]
 chrono = "0.4.45"

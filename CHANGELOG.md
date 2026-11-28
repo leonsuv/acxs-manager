@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 — Tauri v2 Rebuild & Content Manager Parity (Unreleased)
+## 0.4.0 — Tauri v2 Rebuild & Content Manager Parity
 
 ### Architecture & UI
 - **Full Tauri v2 + React 19 + TypeScript + Tailwind CSS v4 + Three.js desktop rebuild** (`src-tauri/` + `ui/`), wired to the `acxs_manager` Rust library via **106 `#[tauri::command]` IPC handlers** (`1,221` core Rust unit tests passing).
