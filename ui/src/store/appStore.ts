@@ -309,10 +309,14 @@ export interface AppStoreValue {
     string,
     { trackOwned: boolean; ownedCars: number; totalCars: number; resolvedTrackId?: string }
   >;
+  probedSummaries: Record<string, OnlineServerSummary>;
+  recordProbedSummary: (summary: OnlineServerSummary) => void;
   onlineSort: OnlineSortState;
   selectedOnlineServer: OnlineServerSummary | null;
   selectedOnlineDetail: OnlineServerDetail | null;
   loadingOnlineDetail: boolean;
+  selectedOnlineCarId: string | null;
+  selectedOnlineSkinId: string;
   watchedSlots: Record<string, OnlineServerSummary>;
 
   navigate: (pillar: Pillar, subTab?: SubTab) => void;
@@ -342,6 +346,14 @@ export interface AppStoreValue {
   setOnlineMinPlayers: (v: number) => void;
   resetOnlineFilters: () => void;
   setOnlineSort: (sort: OnlineSortState) => void;
+  setSelectedOnlineCar: (carId: string | null, skinId?: string) => void;
+  joinOnlineServer: (
+    server: OnlineServerSummary,
+    carId: string | null,
+    skinId: string,
+    password?: string,
+    driverName?: string
+  ) => Promise<void>;
   ensureOnlineInitialized: () => void;
   refreshOnlineDirectory: () => Promise<void>;
   runRemoteDirectorySearch: (query: string) => Promise<void>;
@@ -374,7 +386,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [launching, setLaunching] = useState(false);
 
   // Online Lifted State (persists across top-level pillar navigation)
-  const [onlineTab, setOnlineTab] = useState<ServerTab>("online");
+  const [onlineTab, setOnlineTabState] = useState<ServerTab>(() => {
+    try {
+      const saved = localStorage.getItem("acxs.onlineTab");
+      if (saved === "online" || saved === "watchlist" || saved === "recent" || saved === "lan") {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return "online";
+  });
   const [onlineServers, setOnlineServers] = useState<OnlineServerSummary[]>([]);
   const [onlineCacheSavedUnix, setOnlineCacheSavedUnix] = useState<number | null>(null);
   const [onlineStreamProgress, setOnlineStreamProgress] =
@@ -403,6 +425,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [probedOwnership, setProbedOwnership] = useState<
     Record<string, { trackOwned: boolean; ownedCars: number; totalCars: number; resolvedTrackId?: string }>
   >({});
+  const [probedSummaries, setProbedSummaries] = useState<Record<string, OnlineServerSummary>>({});
+  const recordProbedSummary = useCallback((summary: OnlineServerSummary) => {
+    const hostPortKey = `${summary.host}:${summary.httpPort ?? summary.port}`;
+    setProbedSummaries((prev) => ({
+      ...prev,
+      [summary.id]: summary,
+      [hostPortKey]: summary,
+    }));
+  }, []);
   const onlineOnlyJoinable =
     onlineContentFilter === "ready" || onlineContentFilter === "full";
   const setOnlineOnlyJoinable = useCallback((v: boolean) => {
@@ -431,6 +462,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [selectedOnlineDetail, setSelectedOnlineDetail] =
     useState<OnlineServerDetail | null>(null);
   const [loadingOnlineDetail, setLoadingOnlineDetail] = useState(false);
+  const [selectedOnlineCarId, setSelectedOnlineCarId] = useState<string | null>(null);
+  const [selectedOnlineSkinId, setSelectedOnlineSkinId] = useState<string>("");
   const [watchedSlots, setWatchedSlots] = useState<Record<string, OnlineServerSummary>>({});
 
   // Monotonic request guards & refs
@@ -657,6 +690,64 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [armedSession, gameRunning, notify]);
 
+  const setSelectedOnlineCar = useCallback(
+    (carId: string | null, skinId?: string) => {
+      setSelectedOnlineCarId(carId);
+      if (skinId !== undefined) {
+        setSelectedOnlineSkinId(skinId);
+      }
+    },
+    []
+  );
+
+  const joinOnlineServer = useCallback(
+    async (
+      server: OnlineServerSummary,
+      carId: string | null,
+      skinId: string,
+      password?: string,
+      driverName?: string
+    ) => {
+      if (gameRunning) {
+        notify("Assetto Corsa is already running", "warning");
+        return;
+      }
+      if (!carId) {
+        notify("Select a car before joining", "warning");
+        return;
+      }
+      setLaunching(true);
+      try {
+        const req = {
+          host: server.host,
+          port: selectedOnlineDetail?.summary.port || server.port,
+          httpPort: server.httpPort ?? server.port,
+          serverName: server.name,
+          track: selectedOnlineDetail?.resolvedTrackId || server.trackId,
+          trackLayout:
+            server.trackLayout ?? selectedOnlineDetail?.summary.trackLayout ?? null,
+          carId,
+          skinId: skinId || "00_default",
+          password: password || undefined,
+          driverName: driverName?.trim() || undefined,
+          features: selectedOnlineDetail?.features ?? [],
+        };
+        if (selectedOnlineDetail?.bookingMode) {
+          await api.bookOnlineServer(req);
+          notify("Slot booked (/sub)", "success", server.name);
+        } else {
+          await api.joinOnlineServer(req);
+          notify("Joining server", "success", server.name);
+        }
+      } catch (err) {
+        notify("Could not join server", "error", String(err));
+      } finally {
+        setLaunching(false);
+      }
+    },
+    [gameRunning, notify, selectedOnlineDetail]
+  );
+
   // Initial scan on mount
   useEffect(() => {
     void rescan(true);
@@ -757,11 +848,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             },
           }));
           const currentSelected = selectedOnlineServerRef.current;
+          const baseServer =
+            currentSelected && currentSelected.id === server.id ? currentSelected : server;
+          const reconciled = mergeServerSummaryFromDetail(baseServer, res.summary);
+          recordProbedSummary(reconciled);
           if (currentSelected && currentSelected.id === server.id) {
-            const reconciled = mergeServerSummaryFromDetail(
-              currentSelected,
-              res.summary
-            );
             selectedOnlineServerRef.current = reconciled;
             setSelectedOnlineServer(reconciled);
             setSelectedOnlineDetail({ ...res, summary: reconciled });
@@ -969,9 +1060,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       })
       .catch(() => {})
       .finally(() => {
-        void refreshOnlineDirectory();
+        if (onlineTab !== "watchlist" && onlineTab !== "recent") {
+          void refreshOnlineDirectory();
+        }
       });
-  }, [loadWatchlist, loadRecentServers, refreshOnlineDirectory, selectOnlineServer]);
+  }, [loadWatchlist, loadRecentServers, onlineTab, refreshOnlineDirectory, selectOnlineServer]);
+
+  const setOnlineTab = useCallback(
+    (tab: ServerTab) => {
+      setOnlineTabState(tab);
+      try {
+        localStorage.setItem("acxs.onlineTab", tab);
+      } catch {
+        // ignore storage errors
+      }
+      if (tab === "online" && onlineServersRef.current.length === 0 && !onlineTabLoading.online) {
+        void refreshOnlineDirectory();
+      }
+    },
+    [onlineTabLoading.online, refreshOnlineDirectory]
+  );
 
   const toggleWatchSlot = useCallback(
     (server: OnlineServerSummary) => {
@@ -1093,10 +1201,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       onlineSessionFilter,
       onlineMinPlayers,
       probedOwnership,
+      probedSummaries,
+      recordProbedSummary,
       onlineSort,
       selectedOnlineServer,
       selectedOnlineDetail,
       loadingOnlineDetail,
+      selectedOnlineCarId,
+      selectedOnlineSkinId,
       watchedSlots,
       navigate,
       setArmedSession,
@@ -1106,6 +1218,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       updateSettings,
       rescan,
       launchArmed,
+      setSelectedOnlineCar,
+      joinOnlineServer,
       notify,
       dismissToast,
       setCommandPaletteOpen,
@@ -1171,10 +1285,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       onlineSessionFilter,
       onlineMinPlayers,
       probedOwnership,
+      probedSummaries,
+      recordProbedSummary,
       onlineSort,
       selectedOnlineServer,
       selectedOnlineDetail,
       loadingOnlineDetail,
+      selectedOnlineCarId,
+      selectedOnlineSkinId,
       watchedSlots,
       navigate,
       setArmedSession,
@@ -1184,6 +1302,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       updateSettings,
       rescan,
       launchArmed,
+      setSelectedOnlineCar,
+      joinOnlineServer,
       notify,
       dismissToast,
       setOnlineContentFilter,

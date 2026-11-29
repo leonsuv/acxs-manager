@@ -376,6 +376,7 @@ export function StudioPage({
 
   // 3D Models & AO state
   const [meshData, setMeshData] = useState<Scene3DMeshData | null>(null);
+  const [livePaintUrl, setLivePaintUrl] = useState<string | null>(null);
   const [aoSamples, setAoSamples] = useState(256);
   const [aoRes, setAoRes] = useState(2048);
   const [aoBounce, setAoBounce] = useState(true);
@@ -498,18 +499,41 @@ export function StudioPage({
     if (paintTool === "fill") {
       ctx.fillStyle = brushColor;
       ctx.fillRect(0, 0, canvas.width, canvas.height);
+      setLivePaintUrl(canvas.toDataURL("image/png"));
       return;
     }
     if (paintTool === "stripe") {
       ctx.fillStyle = brushColor;
       ctx.fillRect(0, y - brushSize / 2, canvas.width, brushSize);
+      setLivePaintUrl(canvas.toDataURL("image/png"));
       return;
     }
     ctx.beginPath();
     ctx.arc(x, y, brushSize / 2, 0, Math.PI * 2);
     ctx.fillStyle = paintTool === "eraser" ? "#141A24" : brushColor;
     ctx.fill();
+    setLivePaintUrl(canvas.toDataURL("image/png"));
   };
+
+  const liveMeshData = useMemo(() => {
+    if (!meshData || !livePaintUrl || !meshData.materials || !meshData.textures) {
+      return meshData;
+    }
+    const nextTex = { ...meshData.textures };
+    let updated = false;
+    for (const m of meshData.materials) {
+      const s = (m.shader ?? "").toLowerCase();
+      const n = (m.name ?? "").toLowerCase();
+      if (
+        m.diffuseTexture &&
+        (s.includes("multimap") || n.includes("carpaint") || n.includes("skin") || n.includes("body"))
+      ) {
+        nextTex[m.diffuseTexture] = livePaintUrl;
+        updated = true;
+      }
+    }
+    return updated ? { ...meshData, textures: nextTex } : meshData;
+  }, [meshData, livePaintUrl]);
 
   const handleExportLivery = () => {
     const canvas = paintCanvasRef.current;
@@ -932,7 +956,7 @@ export function StudioPage({
                 <div className="col-span-12 lg:col-span-5 h-full min-h-[260px]">
                   <Viewport3D
                     mode="car"
-                    meshData={meshData}
+                    meshData={liveMeshData}
                     accentHex={brushColor}
                     label="LIVE LIVERY STAGE"
                   />

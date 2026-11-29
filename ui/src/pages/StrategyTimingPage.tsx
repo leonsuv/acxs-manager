@@ -45,20 +45,7 @@ function formatDuration(sec: number): string {
     : `${m}m ${String(s).padStart(2, "0")}s`;
 }
 
-const DEMO_TIMING: TimingRow[] = [
-  { position: 1, driver: "L. Suvorkov", carId: "ks_porsche_911_gt3_r_2016", bestLapMs: 137842, lastLapMs: 138110, gapMs: 0, laps: 14, sector1Ms: 41210, sector2Ms: 56980, sector3Ms: 39652 },
-  { position: 2, driver: "M. Rossi", carId: "ks_ferrari_488_gt3", bestLapMs: 138095, lastLapMs: 138420, gapMs: 1240, laps: 14, sector1Ms: 41340, sector2Ms: 57115, sector3Ms: 39640 },
-  { position: 3, driver: "K. Takahashi", carId: "ks_porsche_911_gt3_r_2016", bestLapMs: 138410, lastLapMs: 138605, gapMs: 3890, laps: 14, sector1Ms: 41490, sector2Ms: 57280, sector3Ms: 39640 },
-  { position: 4, driver: "J. Müller", carId: "ks_mclaren_p1_gtr", bestLapMs: 138920, lastLapMs: 139310, gapMs: 6520, laps: 14, sector1Ms: 41610, sector2Ms: 57420, sector3Ms: 39890 },
-  { position: 5, driver: "S. Leclerc", carId: "ks_ferrari_488_gt3", bestLapMs: 139184, lastLapMs: 139540, gapMs: 9180, laps: 14, sector1Ms: 41720, sector2Ms: 57554, sector3Ms: 39910 },
-];
 
-const DEMO_PERSONAL_BESTS = [
-  { track: "Spa-Francorchamps", car: "Porsche 911 GT3 R", s1: 41180, s2: 56840, s3: 39510, bestLap: 137842, date: "Today" },
-  { track: "Monza GP", car: "Ferrari 488 GT3", s1: 35210, s2: 38640, s3: 34280, bestLap: 108415, date: "Yesterday" },
-  { track: "Imola GP", car: "McLaren P1 GTR", s1: 29440, s2: 37810, s3: 34390, bestLap: 101920, date: "3 days ago" },
-  { track: "Nürburgring Nordschleife", car: "Mazda 787B", s1: 118400, s2: 142900, s3: 112600, bestLap: 375120, date: "Last week" },
-];
 
 export default function StrategyTimingPage({
   view = "strategy",
@@ -178,13 +165,13 @@ export default function StrategyTimingPage({
             notify("Parsed CSV timing", "success", `${parsed.length} rows`);
           }
         } else {
-          setTimingRows(DEMO_TIMING);
+          setTimingRows([]);
           setUsingDemoTiming(true);
         }
       } catch (err) {
-        setTimingRows(DEMO_TIMING);
+        setTimingRows([]);
         setUsingDemoTiming(true);
-        notify("Showing broadcast timing preview", "info", String(err));
+        notify("No race timing data found", "info", String(err));
       } finally {
         setTimingLoading(false);
       }
@@ -509,7 +496,7 @@ export default function StrategyTimingPage({
                 rows={4}
                 value={csvInput}
                 onChange={(e) => setCsvInput(e.target.value)}
-                placeholder={"driver,carId,bestLapMs,lastLapMs,laps\nL. Suvorkov,ks_porsche_911_gt3_r_2016,137842,138110,14"}
+                placeholder={"driver,carId,bestLapMs,lastLapMs,laps\nDriver 1,ks_porsche_911_gt3_r_2016,137842,138110,14"}
                 className="w-full rounded-xl bg-black/45 border border-white/[0.09] p-3 text-xs font-mono text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-border)]"
               />
             </Card>
@@ -630,7 +617,7 @@ export default function StrategyTimingPage({
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/[0.05] font-mono">
-                {DEMO_PERSONAL_BESTS.map((pb) => {
+                {([] as Array<{ track: string; car: string; s1: number; s2: number; s3: number; bestLap: number; date: string }>).map((pb) => {
                   const theo = pb.s1 + pb.s2 + pb.s3;
                   const diff = pb.bestLap - theo;
                   return (

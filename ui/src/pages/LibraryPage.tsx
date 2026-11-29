@@ -844,6 +844,7 @@ export function LibraryPage({
                   variant="secondary"
                   size="sm"
                   loading={acdBusy}
+                  disabled={Boolean(carPhysics?.hasUnpackedData)}
                   icon={<Unlock className="w-3.5 h-3.5" />}
                   onClick={() => void handleUnpackAcd()}
                 >
@@ -853,6 +854,7 @@ export function LibraryPage({
                   variant="primary"
                   size="sm"
                   loading={acdBusy}
+                  disabled={!carPhysics?.hasUnpackedData}
                   icon={<Lock className="w-3.5 h-3.5" />}
                   onClick={() => void handleRepackAcd()}
                 >

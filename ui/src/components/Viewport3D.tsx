@@ -311,6 +311,23 @@ function buildKn5Mesh(
               ? 0.48
               : 0.12;
 
+      if (isPaint) {
+        return new THREE.MeshPhysicalMaterial({
+          color: baseColor,
+          map: tex,
+          metalness: 0.32,
+          roughness: 0.14,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.06,
+          envMapIntensity: 1.45,
+          transparent: isTransparent,
+          opacity: 1.0,
+          depthWrite: !isTransparent,
+          alphaTest: m.alphaTested ? 0.38 : 0,
+          side: THREE.DoubleSide,
+        });
+      }
+
       return new THREE.MeshStandardMaterial({
         color: baseColor,
         map: tex,

@@ -83,6 +83,13 @@ impl AppState {
     pub fn new() -> Self {
         let loaded_settings = Settings::load(&settings::settings_path());
         let (cached_servers, cached_saved_unix) = load_directory_cache();
+        let recorder_control = Arc::new(RecorderControl::default());
+        if !loaded_settings.quick_switches.auto_record {
+            recorder_control
+                .paused
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        acxs_manager::session_recorder::spawn(Arc::clone(&recorder_control), || {});
         Self {
             settings: Mutex::new(loaded_settings),
             cars: Mutex::new(Vec::new()),
@@ -97,7 +104,7 @@ impl AppState {
             dashboard: Mutex::new(None),
             udp_client: Mutex::new(None),
             session_recorder: Mutex::new(SessionAggregator::default()),
-            recorder_control: Arc::new(RecorderControl::default()),
+            recorder_control,
         }
     }
 }

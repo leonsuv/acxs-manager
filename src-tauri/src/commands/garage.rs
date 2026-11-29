@@ -196,6 +196,16 @@ fn load_car_3d_scene_sync(
             .filter(|&i| i < car_scene.scene.materials.len())
             .unwrap_or(fallback_mat_idx);
 
+        if mesh.name.to_ascii_lowercase().contains("blur")
+            || car_scene
+                .scene
+                .materials
+                .get(mat_idx)
+                .is_some_and(|m| m.name.to_ascii_lowercase().contains("blur"))
+        {
+            continue;
+        }
+
         let part = part_by_mat.entry(mat_idx).or_insert_with(|| CarMeshPartDto {
             material_index: mat_idx,
             positions: Vec::new(),
@@ -281,7 +291,7 @@ fn load_car_3d_scene_sync(
                         );
                         if !textures.contains_key(&key) {
                             if let Some(data_url) = kn5_scene::encode_composited_car_paint_data_url(
-                                diff_bytes, det_bytes, mult, 1024, keep_alpha,
+                                diff_bytes, det_bytes, mult, 2048, keep_alpha,
                             ) {
                                 textures.insert(key.clone(), data_url);
                             }
@@ -298,7 +308,7 @@ fn load_car_3d_scene_sync(
                         if !textures.contains_key(&key) {
                             if let Some(raw_bytes) = car_scene.texture_bytes(&name) {
                                 if let Some(data_url) =
-                                    kn5_scene::encode_texture_data_url(raw_bytes, 1024, keep_alpha)
+                                    kn5_scene::encode_texture_data_url(raw_bytes, 2048, keep_alpha)
                                 {
                                     textures.insert(key.clone(), data_url);
                                 }

@@ -57,17 +57,38 @@ pub fn page_url(query: Option<&str>, has_players: bool, page: u32) -> String {
 
 /// Read one page.
 pub fn fetch_page(query: Option<&str>, has_players: bool, page: u32, timeout: Duration) -> Result<Page, String> {
-    let response = crate::lobby::web_agent(timeout, true)?
-        .get(&page_url(query, has_players, page))
-        .call()
-        .map_err(|e| format!("The server directory did not answer: {e}"))?;
-    let mut body = String::new();
-    response
-        .into_reader()
-        .take(MAX_BYTES)
-        .read_to_string(&mut body)
-        .map_err(|e| format!("Could not read the directory reply: {e}"))?;
-    parse_page(&body)
+    let url = page_url(query, has_players, page);
+    let agent = crate::lobby::web_agent(timeout, true)?;
+    const MAX_RETRIES: u32 = 2;
+    let mut last_err = String::new();
+
+    for attempt in 0..=MAX_RETRIES {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        match agent.get(&url).call() {
+            Ok(response) => {
+                let mut body = String::new();
+                match response.into_reader().take(MAX_BYTES).read_to_string(&mut body) {
+                    Ok(_) => return parse_page(&body),
+                    Err(e) => {
+                        last_err = format!("Could not read the directory reply: {e}");
+                        if attempt < MAX_RETRIES {
+                            continue;
+                        }
+                        return Err(last_err);
+                    }
+                }
+            }
+            Err(ureq::Error::Status(code, _)) if !(500..=599).contains(&code) => {
+                return Err(format!("The server directory returned HTTP {code}"));
+            }
+            Err(e) => {
+                last_err = format!("The server directory did not answer: {e}");
+            }
+        }
+    }
+    Err(last_err)
 }
 
 /// Read up to `max_pages` pages (or all there are) and join them. `progress` is told how many

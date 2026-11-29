@@ -150,6 +150,8 @@ export function ServersPage() {
     setOnlineMinPlayers: setMinPlayers,
     resetOnlineFilters,
     probedOwnership,
+    probedSummaries,
+    recordProbedSummary,
     onlineSort: sort,
     setOnlineSort: setSort,
     selectedOnlineServer: selectedServer,
@@ -166,6 +168,9 @@ export function ServersPage() {
     loadWatchlist,
     loadRecentServers,
     scanLanServers,
+    setSelectedOnlineCar,
+    joinOnlineServer,
+    settings,
   } = useAppStore();
 
   const [carSearch, setCarSearch] = useState("");
@@ -174,18 +179,48 @@ export function ServersPage() {
   const [selectedSkinId, setSelectedSkinId] = useState<string>("");
   const [localSkins, setLocalSkins] = useState<SkinEntry[]>([]);
   const [password, setPassword] = useState("");
+  const settingsPlayerName = (settings as { playerName?: string } | null)?.playerName ?? "";
   const [driverName, setDriverName] = useState<string>(() => {
     try {
-      return localStorage.getItem(DRIVER_NAME_KEY) ?? "";
+      return localStorage.getItem(DRIVER_NAME_KEY) || settingsPlayerName;
     } catch {
-      return "";
+      return settingsPlayerName;
     }
   });
+  const [activeDriversOpen, setActiveDriversOpen] = useState(false);
+  const [hoveredCar, setHoveredCar] = useState<{
+    group: GroupedCarSlot;
+    x: number;
+    y: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (settingsPlayerName && !driverName) {
+      setDriverName(settingsPlayerName);
+      try {
+        localStorage.setItem(DRIVER_NAME_KEY, settingsPlayerName);
+      } catch {
+        // ignore
+      }
+    }
+  }, [settingsPlayerName, driverName]);
+
+  useEffect(() => {
+    if (!selectedServer) return;
+    const id = window.setInterval(() => {
+      setSelectedServer(selectedServer);
+    }, 12_000);
+    return () => window.clearInterval(id);
+  }, [selectedServer, setSelectedServer]);
   const { openContextMenu } = useContextMenu();
   const [joining, setJoining] = useState(false);
 
   const selectedCarIdRef = useRef<string | null>(selectedCarId);
   selectedCarIdRef.current = selectedCarId;
+
+  useEffect(() => {
+    setSelectedOnlineCar(selectedCarId, selectedSkinId);
+  }, [selectedCarId, selectedSkinId, setSelectedOnlineCar]);
   const pendingInviteRef = useRef<{
     serverId: string;
     password?: string;
@@ -210,7 +245,6 @@ export function ServersPage() {
   const localCspBuildNum = useMemo(() => parseCspNumber(cspBuild), [cspBuild]);
 
   const activeDetail =
-    !loadingDetail &&
     detail &&
     selectedServer &&
     detail.summary.id === selectedServer.id
@@ -374,8 +408,12 @@ export function ServersPage() {
       map.set(`${s.host}:${s.httpPort ?? s.port}`, s);
       map.set(`${s.host}:${s.port}`, s);
     }
+    for (const s of Object.values(probedSummaries)) {
+      map.set(`${s.host}:${s.httpPort ?? s.port}`, s);
+      map.set(`${s.host}:${s.port}`, s);
+    }
     return map;
-  }, [onlineServers, remoteSearchResults]);
+  }, [onlineServers, remoteSearchResults, probedSummaries]);
 
   // Raw per-tab server list (hydrated where applicable)
   const rawTabServers = useMemo<OnlineServerSummary[]>(() => {
@@ -440,6 +478,55 @@ export function ServersPage() {
     lanServers,
     liveByHostPort,
   ]);
+
+  const attemptedProbeKeysRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (tab !== "watchlist" && tab !== "recent") return;
+    const candidates = rawTabServers.filter((s) => {
+      const key = `${s.host}:${s.httpPort ?? s.port}`;
+      if (attemptedProbeKeysRef.current.has(key)) return false;
+      return s.trackId === "unknown" || !liveByHostPort.has(key);
+    });
+    if (candidates.length === 0) return;
+
+    let cancelled = false;
+    let nextIndex = 0;
+    const concurrency = Math.min(3, candidates.length);
+
+    const worker = async () => {
+      while (!cancelled) {
+        const idx = nextIndex++;
+        if (idx >= candidates.length) break;
+        const s = candidates[idx];
+        const key = `${s.host}:${s.httpPort ?? s.port}`;
+        attemptedProbeKeysRef.current.add(key);
+        try {
+          const res = await api.fetchServerDetail(s.host, s.httpPort ?? s.port);
+          if (!cancelled && res?.summary) {
+            recordProbedSummary({
+              ...s,
+              ...res.summary,
+              id: s.id,
+              host: s.host,
+              port: s.port,
+              httpPort: s.httpPort ?? s.port,
+              name: res.summary.name || s.name,
+              trackId: res.summary.trackId !== "unknown" ? res.summary.trackId : s.trackId,
+            });
+          }
+        } catch {
+          // Ignore offline/unreachable watchlist or recent servers during background hydration
+        }
+      }
+    };
+
+    for (let i = 0; i < concurrency; i++) {
+      void worker();
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [tab, rawTabServers, liveByHostPort, recordProbedSummary]);
 
   // Compute immediate Track & Car ownership evaluation per server row
   const ownershipById = useMemo(() => {
@@ -709,8 +796,8 @@ export function ServersPage() {
         });
       }
     }
-    return Array.from(map.values()).sort(
-      (a, b) => Number(b.owned) - Number(a.owned) || b.freeSlots - a.freeSlots
+    return Array.from(map.values()).sort((a, b) =>
+      a.carName.localeCompare(b.carName)
     );
   }, [activeDetail, cars, isCarOwnedSummary]);
 
@@ -812,29 +899,13 @@ export function ServersPage() {
     if (!carId) return;
     setJoining(true);
     try {
-      const req = {
-        host: selectedServer.host,
-        port: activeDetail.summary.port || selectedServer.port,
-        httpPort: selectedServer.httpPort ?? selectedServer.port,
-        serverName: selectedServer.name,
-        track: activeDetail.resolvedTrackId || selectedServer.trackId,
-        trackLayout:
-          selectedServer.trackLayout ?? activeDetail.summary.trackLayout ?? null,
+      await joinOnlineServer(
+        selectedServer,
         carId,
-        skinId: overrideSkinId ?? (selectedSkinId || "00_default"),
-        password: password || undefined,
-        driverName: driverName.trim() || undefined,
-        features: activeDetail.features ?? [],
-      };
-      if (activeDetail.bookingMode) {
-        await api.bookOnlineServer(req);
-        notify("Slot booked (/sub)", "success", selectedServer.name);
-      } else {
-        await api.joinOnlineServer(req);
-        notify("Joining server", "success", selectedServer.name);
-      }
-    } catch (err) {
-      notify("Could not join server", "error", String(err));
+        overrideSkinId ?? (selectedSkinId || "00_default"),
+        password || undefined,
+        driverName.trim() || undefined
+      );
     } finally {
       setJoining(false);
     }
@@ -1602,7 +1673,7 @@ export function ServersPage() {
                 {/* Atmospheric Track Hero Header */}
                 <div
                   className={`relative overflow-hidden border-b border-white/[0.08] ${
-                    heroTrackImg ? "min-h-[68px] xl:min-h-[92px]" : "min-h-[64px] xl:min-h-[78px]"
+                    heroTrackImg ? "h-32" : "min-h-[84px]"
                   }`}
                 >
                   {heroTrackImg ? (
@@ -1641,15 +1712,26 @@ export function ServersPage() {
                           </Badge>
                         )}
                       </div>
-                      <span
-                        className={`px-2 py-0.5 rounded-md border font-mono text-[11px] tabular-nums whitespace-nowrap shrink-0 ${pingStyle(
-                          liveSummary.pingMs
-                        )}`}
-                      >
-                        {liveSummary.pingMs != null
-                          ? `${liveSummary.pingMs} ms`
-                          : "—"}
-                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => selectedServer && setSelectedServer(selectedServer)}
+                          disabled={loadingDetail}
+                          title="Refresh server details"
+                          className="p-1 rounded-md border border-white/[0.1] bg-black/35 text-[var(--text-secondary)] hover:text-white hover:border-white/[0.2] transition-colors disabled:opacity-50"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${loadingDetail ? "animate-spin" : ""}`} />
+                        </button>
+                        <span
+                          className={`px-2 py-0.5 rounded-md border font-mono text-[11px] tabular-nums whitespace-nowrap shrink-0 ${pingStyle(
+                            liveSummary.pingMs
+                          )}`}
+                        >
+                          {liveSummary.pingMs != null
+                            ? `${liveSummary.pingMs} ms`
+                            : "—"}
+                        </span>
+                      </div>
                     </div>
 
                     <div>
@@ -1785,7 +1867,7 @@ export function ServersPage() {
 
               {/* Unified Scrollable Cockpit: Cars & Drivers -> Liveries -> Active Drivers -> Info */}
               <div className="flex-1 min-h-[240px] overflow-y-auto p-3 space-y-4">
-                {loadingDetail ? (
+                {!activeDetail && loadingDetail ? (
                   <div className="space-y-2">
                     <Skeleton className="h-8 rounded-lg" />
                     <div className="grid grid-cols-2 gap-2">
@@ -1908,11 +1990,18 @@ export function ServersPage() {
                                     void handleJoin(group.carId, nextSkin);
                                   }
                                 }}
+                                onMouseEnter={(e) =>
+                                  setHoveredCar({ group, x: e.clientX, y: e.clientY })
+                                }
+                                onMouseMove={(e) =>
+                                  setHoveredCar({ group, x: e.clientX, y: e.clientY })
+                                }
+                                onMouseLeave={() => setHoveredCar(null)}
                                 className={`text-left rounded-xl overflow-hidden border transition-all cursor-pointer group flex flex-col focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                                   active
                                     ? "border-[var(--accent)] bg-[var(--accent-soft)] shadow-[0_0_16px_-6px_var(--accent-glow)]"
                                     : "border-white/[0.08] bg-white/[0.03] hover:border-white/[0.18]"
-                                }`}
+                                } ${group.freeSlots === 0 ? "opacity-45 grayscale-[55%]" : ""}`}
                               >
                                 <div className="relative h-14 bg-[#080B11] overflow-hidden shrink-0">
                                   {img ? (
@@ -2064,64 +2153,68 @@ export function ServersPage() {
                       })()}
                     </section>
 
-                    {/* SECTION 2: Active Drivers Roster */}
+                    {/* SECTION 2: Active Drivers Roster (collapsed by default) */}
                     <section className="pt-3 border-t border-white/[0.07] space-y-2">
-                      <div className="flex items-center justify-between">
+                      <button
+                        type="button"
+                        onClick={() => setActiveDriversOpen((prev) => !prev)}
+                        className="w-full flex items-center justify-between text-left cursor-pointer"
+                      >
                         <span className="flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.12em] text-[var(--text-secondary)] font-semibold">
                           <Users className="w-3.5 h-3.5 text-emerald-400" />
                           Active Drivers ({connectedDrivers.length})
                         </span>
-                        {connectedDrivers.length > 0 && (
-                          <span className="text-[10px] font-mono text-[var(--text-muted)]">
-                            Click to highlight car
-                          </span>
-                        )}
-                      </div>
+                        <span className="text-[10px] font-mono text-[var(--text-muted)]">
+                          {activeDriversOpen ? "Hide" : "Show"}
+                        </span>
+                      </button>
 
-                      {connectedDrivers.length === 0 ? (
-                        <div className="rounded-xl bg-white/[0.025] border border-white/[0.06] px-3 py-2.5 text-[11px] text-[var(--text-muted)]">
-                          No active drivers in lobby — open slots ready.
-                        </div>
-                      ) : (
-                        <div className="space-y-1">
-                          {connectedDrivers.map((slot, idx) => {
-                            const carGroup = allGroupedCars.find(
-                              (g) => g.carId === slot.carId
-                            );
-                            const carName = carGroup?.carName ?? slot.carId;
-                            const isSelectedCar = selectedCarId === slot.carId;
-                            return (
-                              <button
-                                key={`${slot.driverName ?? "drv"}-${idx}`}
-                                type="button"
-                                onClick={() => {
-                                  if (carGroup) selectCarGroup(carGroup);
-                                  else setSelectedCarId(slot.carId);
-                                }}
-                                className={`w-full text-left flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl border transition-all cursor-pointer ${
-                                  isSelectedCar
-                                    ? "bg-[var(--accent-soft)]/50 border-[var(--accent-border)]"
-                                    : "bg-white/[0.03] border-white/[0.06] hover:bg-white/[0.06]"
-                                }`}
-                              >
-                                <div className="flex items-center gap-2 min-w-0">
-                                  <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
-                                  <div className="min-w-0">
-                                    <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
-                                      {slot.driverName || `Driver #${idx + 1}`}
-                                    </div>
-                                    <div className="text-[10px] text-[var(--text-muted)] truncate">
-                                      {carName}
+                      {activeDriversOpen && (
+                        connectedDrivers.length === 0 ? (
+                          <div className="rounded-xl bg-white/[0.025] border border-white/[0.06] px-3 py-2.5 text-[11px] text-[var(--text-muted)]">
+                            No active drivers in lobby — open slots ready.
+                          </div>
+                        ) : (
+                          <div className="space-y-1">
+                            {connectedDrivers.map((slot, idx) => {
+                              const carGroup = allGroupedCars.find(
+                                (g) => g.carId === slot.carId
+                              );
+                              const carName = carGroup?.carName ?? slot.carId;
+                              const isSelectedCar = selectedCarId === slot.carId;
+                              return (
+                                <button
+                                  key={`${slot.driverName ?? "drv"}-${idx}`}
+                                  type="button"
+                                  onClick={() => {
+                                    if (carGroup) selectCarGroup(carGroup);
+                                    else setSelectedCarId(slot.carId);
+                                  }}
+                                  className={`w-full text-left flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl border transition-all cursor-pointer ${
+                                    isSelectedCar
+                                      ? "bg-[var(--accent-soft)]/50 border-[var(--accent-border)]"
+                                      : "bg-white/[0.03] border-white/[0.06] hover:bg-white/[0.06]"
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+                                    <div className="min-w-0">
+                                      <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                                        {slot.driverName || `Driver #${idx + 1}`}
+                                      </div>
+                                      <div className="text-[10px] text-[var(--text-muted)] truncate">
+                                        {carName}
+                                      </div>
                                     </div>
                                   </div>
-                                </div>
-                                <Badge variant="neutral" className="font-mono text-[10px] whitespace-nowrap shrink-0">
-                                  {slot.skinId || "default"}
-                                </Badge>
-                              </button>
-                            );
-                          })}
-                        </div>
+                                  <Badge variant="neutral" className="font-mono text-[10px] whitespace-nowrap shrink-0">
+                                    {slot.skinId || "default"}
+                                  </Badge>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )
                       )}
                     </section>
 
@@ -2141,22 +2234,12 @@ export function ServersPage() {
                       <div className="rounded-xl bg-white/[0.03] border border-white/[0.07] divide-y divide-white/[0.05]">
                         {[
                           {
-                            k: "Address",
-                            v: `${liveSummary.host}:${liveSummary.port}`,
-                          },
-                          {
                             k: "HTTP Port",
                             v: String(liveSummary.httpPort ?? "—"),
                           },
                           {
                             k: "Track Status",
                             v: activeDetail?.trackOwned ? "Installed" : "Missing",
-                          },
-                          {
-                            k: "CSP Minimum",
-                            v: activeDetail?.minCspBuild
-                              ? `Build ${activeDetail.minCspBuild}`
-                              : "None",
                           },
                           {
                             k: "Booking Mode",
@@ -2220,6 +2303,104 @@ export function ServersPage() {
           )}
         </aside>
       </div>
+
+      {hoveredCar && (() => {
+        const localCar = cars.find((c) => c.id === hoveredCar.group.carId) as
+          | {
+              name?: string;
+              brand?: string;
+              carClass?: string;
+              class?: string;
+              tags?: string[];
+              bhp?: string | number;
+              torque?: string | number;
+              weight?: string | number;
+              topSpeed?: string | number;
+              powerToWeight?: string | number;
+              specs?: {
+                bhp?: string | number;
+                torque?: string | number;
+                weight?: string | number;
+                topSpeed?: string | number;
+                powerToWeight?: string | number;
+              };
+            }
+          | undefined;
+        const drivetrainText = [
+          ...(localCar?.tags ?? []),
+          localCar?.name ?? hoveredCar.group.carName,
+          localCar?.carClass ?? localCar?.class ?? "",
+        ]
+          .join(" ")
+          .toLowerCase();
+        const drivetrain = /\bawd\b|\b4wd\b|quattro|xdrive|4matic/.test(drivetrainText)
+          ? "AWD"
+          : /\bfwd\b/.test(drivetrainText)
+            ? "FWD"
+            : /\brwd\b/.test(drivetrainText)
+              ? "RWD"
+              : "—";
+        const left = Math.min(hoveredCar.x + 16, window.innerWidth - 276);
+        const top = Math.min(hoveredCar.y + 16, window.innerHeight - 250);
+        return (
+          <div
+            className="fixed z-50 pointer-events-none w-[260px] rounded-xl border border-white/[0.14] bg-[#0B0F17]/95 backdrop-blur-md p-3 shadow-2xl space-y-2"
+            style={{ left, top }}
+          >
+            <div>
+              <div className="text-xs font-semibold text-white truncate">
+                {hoveredCar.group.carName}
+              </div>
+              <div className="text-[10px] font-mono text-[var(--text-muted)] truncate">
+                {[localCar?.brand, localCar?.carClass ?? localCar?.class].filter(Boolean).join(" · ") || hoveredCar.group.carId}
+              </div>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5 text-[10px] font-mono">
+              <div className="rounded-md bg-white/[0.04] px-2 py-1">
+                <div className="text-[var(--text-muted)]">BHP</div>
+                <div className="text-white">{localCar?.specs?.bhp ?? localCar?.bhp ?? "—"}</div>
+              </div>
+              <div className="rounded-md bg-white/[0.04] px-2 py-1">
+                <div className="text-[var(--text-muted)]">TORQUE</div>
+                <div className="text-white">{localCar?.specs?.torque ?? localCar?.torque ?? "—"}</div>
+              </div>
+              <div className="rounded-md bg-white/[0.04] px-2 py-1">
+                <div className="text-[var(--text-muted)]">WEIGHT</div>
+                <div className="text-white">{localCar?.specs?.weight ?? localCar?.weight ?? "—"}</div>
+              </div>
+              <div className="rounded-md bg-white/[0.04] px-2 py-1">
+                <div className="text-[var(--text-muted)]">DRIVETRAIN</div>
+                <div className="text-white">{drivetrain}</div>
+              </div>
+              <div className="rounded-md bg-white/[0.04] px-2 py-1">
+                <div className="text-[var(--text-muted)]">TOP SPEED</div>
+                <div className="text-white">{localCar?.specs?.topSpeed ?? localCar?.topSpeed ?? "—"}</div>
+              </div>
+              <div className="rounded-md bg-white/[0.04] px-2 py-1">
+                <div className="text-[var(--text-muted)]">P/W</div>
+                <div className="text-white">{localCar?.specs?.powerToWeight ?? localCar?.powerToWeight ?? "—"}</div>
+              </div>
+            </div>
+            <svg viewBox="0 0 220 56" className="w-full h-14 overflow-visible">
+              <line x1="0" y1="52" x2="220" y2="52" stroke="rgba(255,255,255,0.12)" strokeWidth="1" />
+              <path
+                d="M 4 46 Q 65 18, 125 14 T 216 26"
+                fill="none"
+                stroke="#38bdf8"
+                strokeWidth="1.75"
+              />
+              <path
+                d="M 4 48 Q 85 38, 150 20 T 216 10"
+                fill="none"
+                stroke="#f59e0b"
+                strokeWidth="1.75"
+              />
+              <text x="4" y="10" fill="#38bdf8" fontSize="8" fontFamily="monospace">Nm</text>
+              <text x="26" y="10" fill="#f59e0b" fontSize="8" fontFamily="monospace">BHP</text>
+            </svg>
+          </div>
+        );
+      })()}
     </div>
   );
 }

@@ -533,10 +533,10 @@ export function CarsPage() {
           />
         ) : (
           <div
-            className={`grid gap-4 ${
+            className={`grid gap-3 ${
               activeCar
-                ? "grid-cols-1 xl:grid-cols-2"
-                : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+                ? "grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+                : "grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6"
             }`}
           >
             {filteredCars.map((car) => {

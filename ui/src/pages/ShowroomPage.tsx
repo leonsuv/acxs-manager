@@ -271,6 +271,7 @@ export function ShowroomPage() {
   const [loadingMesh, setLoadingMesh] = useState(false);
   const [favorites, setFavorites] = useState<Set<string>>(() => loadFavoriteIds());
   const [chooserOpen, setChooserOpen] = useState(false);
+  const activeCarBtnRef = useRef<HTMLButtonElement | null>(null);
   const [chooserQuery, setChooserQuery] = useState("");
   const [chooserFavOnly, setChooserFavOnly] = useState(false);
   const chooserContainerRef = useRef<HTMLDivElement>(null);
@@ -315,6 +316,7 @@ export function ShowroomPage() {
   useEffect(() => {
     if (!chooserOpen) return;
     chooserSearchRef.current?.focus();
+    activeCarBtnRef.current?.scrollIntoView({ block: "center" });
     const onPointerDown = (e: MouseEvent) => {
       if (
         chooserContainerRef.current &&
@@ -621,6 +623,7 @@ export function ShowroomPage() {
                       return (
                         <button
                           key={car.id}
+                          ref={active ? activeCarBtnRef : undefined}
                           type="button"
                           onClick={() => {
                             setSelectedIndex(idx);

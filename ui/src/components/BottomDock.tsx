@@ -15,12 +15,48 @@ const MODE_LABELS: Record<string, string> = {
 };
 
 export function BottomDock() {
-  const { armedSession, navigate, launchArmed, launching, gameRunning } =
-    useAppStore();
+  const {
+    pillar,
+    armedSession,
+    cars,
+    tracks,
+    selectedOnlineServer,
+    selectedOnlineCarId,
+    selectedOnlineSkinId,
+    navigate,
+    launchArmed,
+    joinOnlineServer,
+    launching,
+    gameRunning,
+  } = useAppStore();
 
-  const carImg = assetUrl(armedSession.carPreviewPath);
-  const trackImg = assetUrl(armedSession.trackPreviewPath);
-  const modeLabel = MODE_LABELS[armedSession.mode] ?? armedSession.mode.toUpperCase();
+  const isOnlineMode = pillar === "online" && selectedOnlineServer !== null;
+
+  const onlineCar =
+    isOnlineMode && selectedOnlineCarId
+      ? cars.find((c) => c.id === selectedOnlineCarId)
+      : undefined;
+  const onlineTrack = isOnlineMode
+    ? tracks.find((t) => t.id === selectedOnlineServer.trackId)
+    : undefined;
+
+  const carName = isOnlineMode
+    ? onlineCar?.name || selectedOnlineCarId || "Select Car"
+    : armedSession.carName || "Select Car";
+  const carImg = isOnlineMode
+    ? assetUrl(onlineCar?.previewPath)
+    : assetUrl(armedSession.carPreviewPath);
+
+  const trackName = isOnlineMode
+    ? onlineTrack?.name || selectedOnlineServer.trackId
+    : armedSession.trackName || "Select Track";
+  const trackImg = isOnlineMode
+    ? assetUrl(onlineTrack?.previewPath)
+    : assetUrl(armedSession.trackPreviewPath);
+
+  const modeLabel = isOnlineMode
+    ? `ONLINE · ${selectedOnlineServer.name}`
+    : MODE_LABELS[armedSession.mode] ?? armedSession.mode.toUpperCase();
 
   return (
     <footer className="h-16 shrink-0 px-4 glass-bar border-t flex items-center justify-between gap-4 z-30 select-none">
@@ -36,7 +72,7 @@ export function BottomDock() {
             {carImg ? (
               <img
                 src={carImg}
-                alt={armedSession.carName}
+                alt={carName}
                 className="w-full h-full object-cover"
               />
             ) : (
@@ -48,7 +84,7 @@ export function BottomDock() {
               Car
             </span>
             <span className="text-[13px] font-semibold text-[var(--text-primary)] truncate max-w-[195px] leading-tight mt-0.5 group-hover:text-white">
-              {armedSession.carName || "Select Car"}
+              {carName}
             </span>
           </div>
         </button>
@@ -63,7 +99,7 @@ export function BottomDock() {
             {trackImg ? (
               <img
                 src={trackImg}
-                alt={armedSession.trackName}
+                alt={trackName}
                 className="w-full h-full object-cover"
               />
             ) : (
@@ -75,7 +111,7 @@ export function BottomDock() {
               Circuit
             </span>
             <span className="text-[13px] font-semibold text-[var(--text-primary)] truncate max-w-[195px] leading-tight mt-0.5 group-hover:text-white">
-              {armedSession.trackName || "Select Track"}
+              {trackName}
             </span>
           </div>
         </button>
@@ -88,22 +124,32 @@ export function BottomDock() {
           className="hidden md:flex items-center gap-1.5 h-8 px-3 rounded-md bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.1] text-[11px] font-mono font-medium tracking-[0.12em] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer shrink-0"
         >
           <Flag className="w-3 h-3 text-[var(--accent)]" />
-          <span>{modeLabel}</span>
+          <span className="truncate max-w-[220px]">{modeLabel}</span>
         </button>
       </div>
 
-      {/* Right: Bold Glowing DRIVE Primary Button */}
+      {/* Right: Bold Glowing DRIVE / JOIN SERVER Primary Button */}
       <div className="flex items-center gap-3 shrink-0">
         <Button
           variant="primary"
           size="lg"
           loading={launching}
-          disabled={gameRunning}
-          onClick={() => void launchArmed()}
+          disabled={gameRunning || (isOnlineMode && !selectedOnlineCarId)}
+          onClick={() => {
+            if (isOnlineMode && selectedOnlineServer) {
+              void joinOnlineServer(
+                selectedOnlineServer,
+                selectedOnlineCarId,
+                selectedOnlineSkinId
+              );
+            } else {
+              void launchArmed();
+            }
+          }}
           icon={<Play className="w-4 h-4 fill-current" />}
           className="h-11 px-7 font-display text-lg tracking-[0.14em] uppercase rounded-xl"
         >
-          {gameRunning ? "IN SESSION" : "DRIVE"}
+          {gameRunning ? "IN SESSION" : isOnlineMode ? "JOIN SERVER" : "DRIVE"}
         </Button>
       </div>
     </footer>

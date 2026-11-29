@@ -180,6 +180,13 @@ export default function SessionsPage() {
 
   useEffect(() => {
     void loadSessions();
+    const onFocus = () => {
+      void loadSessions();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+    };
   }, [loadSessions]);
 
   useEffect(() => {

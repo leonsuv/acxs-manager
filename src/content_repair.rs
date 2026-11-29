@@ -126,7 +126,23 @@ pub fn check_car(car_dir: &Path) -> Vec<Issue> {
     }
     // A leftover folder from an uninstalled DLC or mod is one finding, not one per missing file.
     if fs::read_dir(car_dir).is_ok_and(|mut entries| entries.next().is_none()) {
-        issues.push(Issue::new(Severity::Warning, car_dir, "empty folder, not a car: safe to remove"));
+        let is_official_dlc = car_dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("ks_"));
+        if is_official_dlc {
+            issues.push(Issue::new(
+                Severity::Info,
+                car_dir,
+                "empty official DLC folder (DLC not installed)",
+            ));
+        } else {
+            issues.push(Issue::new(
+                Severity::Warning,
+                car_dir,
+                "empty folder, not a car: safe to remove",
+            ));
+        }
         return issues;
     }
 

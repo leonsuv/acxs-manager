@@ -190,6 +190,108 @@ pub fn list_sessions() -> Result<Vec<SessionSummaryDto>, String> {
     Ok(sessions.iter().map(to_session_summary).collect())
 }
 
+fn hotspot_advice(kind: EventKind, count: u32, segment: usize) -> String {
+    match kind {
+        EventKind::FrontLockup => format!(
+            "Sector {}: {} front lockup(s) — ease initial brake pressure or shift brake bias rearward.",
+            segment + 1,
+            count
+        ),
+        EventKind::RearLockup => format!(
+            "Sector {}: {} rear lockup(s) — shift brake bias forward or smooth downshift blips.",
+            segment + 1,
+            count
+        ),
+        EventKind::Wheelspin => format!(
+            "Sector {}: {} wheelspin event(s) — roll onto throttle more progressively on exit.",
+            segment + 1,
+            count
+        ),
+        EventKind::Understeer => format!(
+            "Sector {}: {} understeer event(s) — trail-brake deeper to load the front axle.",
+            segment + 1,
+            count
+        ),
+        EventKind::Oversteer => format!(
+            "Sector {}: {} oversteer event(s) — soften steering/throttle transitions mid-corner.",
+            segment + 1,
+            count
+        ),
+        EventKind::OffTrack => format!(
+            "Sector {}: {} off-track excursion(s) — brake earlier and prioritize a clean exit line.",
+            segment + 1,
+            count
+        ),
+        EventKind::Crash | EventKind::WallHit | EventKind::CarHit => format!(
+            "Sector {}: {} impact/contact event(s) — leave extra margin on entry and in traffic.",
+            segment + 1,
+            count
+        ),
+        EventKind::Jump => format!(
+            "Sector {}: {} airborne/crest event(s) — stabilize steering before the crest.",
+            segment + 1,
+            count
+        ),
+    }
+}
+
+/// Synthesizes hotspot coaching entries for 0-lap / freeroam stints that lack lap traces.
+fn synthesize_freeroam_corners(session: &RecordedSession) -> Vec<CornerCoachingDto> {
+    if !session.hotspots.is_empty() {
+        return session
+            .hotspots
+            .iter()
+            .enumerate()
+            .map(|(idx, h)| {
+                let seg = h.segment as usize;
+                let base_bin = seg.saturating_mul(2);
+                CornerCoachingDto {
+                    number: idx + 1,
+                    start_bin: base_bin,
+                    apex_bin: base_bin + 1,
+                    end_bin: base_bin + 2,
+                    time_delta_ms: 0.0,
+                    brake_delta_m: None,
+                    apex_speed_delta_kmh: 0.0,
+                    throttle_delta_m: None,
+                    front_lockups: if h.kind == EventKind::FrontLockup { h.count } else { 0 },
+                    rear_lockups: if h.kind == EventKind::RearLockup { h.count } else { 0 },
+                    wheelspins: if h.kind == EventKind::Wheelspin { h.count } else { 0 },
+                    understeer_tenths: if h.kind == EventKind::Understeer { h.count * 2 } else { 0 },
+                    oversteer_tenths: if h.kind == EventKind::Oversteer { h.count * 2 } else { 0 },
+                    advice: hotspot_advice(h.kind, h.count, seg),
+                }
+            })
+            .collect();
+    }
+
+    session
+        .event_points
+        .iter()
+        .take(8)
+        .enumerate()
+        .map(|(idx, ep)| {
+            let base_bin = idx.saturating_mul(2);
+            CornerCoachingDto {
+                number: idx + 1,
+                start_bin: base_bin,
+                apex_bin: base_bin + 1,
+                end_bin: base_bin + 2,
+                time_delta_ms: 0.0,
+                brake_delta_m: None,
+                apex_speed_delta_kmh: 0.0,
+                throttle_delta_m: None,
+                front_lockups: if ep.kind == EventKind::FrontLockup { ep.count } else { 0 },
+                rear_lockups: if ep.kind == EventKind::RearLockup { ep.count } else { 0 },
+                wheelspins: if ep.kind == EventKind::Wheelspin { ep.count } else { 0 },
+                understeer_tenths: if ep.kind == EventKind::Understeer { ep.count * 2 } else { 0 },
+                oversteer_tenths: if ep.kind == EventKind::Oversteer { ep.count * 2 } else { 0 },
+                advice: hotspot_advice(ep.kind, ep.count, idx),
+            }
+        })
+        .collect()
+}
+
 #[tauri::command]
 pub fn get_session_analysis(id: String) -> Result<SessionAnalysisDto, String> {
     let sessions = session_recorder::load_all(&session_recorder::sessions_dir());
@@ -224,7 +326,7 @@ pub fn get_session_analysis(id: String) -> Result<SessionAnalysisDto, String> {
                 advice: c.advice,
             })
             .collect(),
-        _ => Vec::new(),
+        _ => synthesize_freeroam_corners(&session),
     };
 
     let summary = to_session_summary(&session);

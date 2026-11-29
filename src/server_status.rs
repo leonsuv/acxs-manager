@@ -125,16 +125,46 @@ pub fn fetch(host: &str, port: u16, timeout: Duration) -> Result<ServerStatus, S
     validate_host(host)?;
     let budget = Budget { started: Instant::now(), total: timeout };
 
-    let info = utf8_body(get(host, port, INFO_PATH, &budget)?)?;
+    let info = utf8_body(get_with_retry(host, port, INFO_PATH, &budget)?)?;
     let mut status = parse_status(&info)?;
     status.raw_info = info;
 
-    let list = utf8_body(get(host, port, ENTRY_LIST_PATH, &budget)?)?;
-    status.players = parse_players(&list)?;
-    status.cars = parse_cars(&list);
-    status.features = parse_features(&list);
-    status.raw_entries = list;
+    if let Ok(raw) = get_with_retry(host, port, ENTRY_LIST_PATH, &budget)
+        && let Ok(list) = utf8_body(raw)
+    {
+        if let Ok(players) = parse_players(&list) {
+            status.players = players;
+        }
+        status.cars = parse_cars(&list);
+        status.features = parse_features(&list);
+        status.raw_entries = list;
+    }
     Ok(status)
+}
+
+fn get_with_retry(
+    host: &str,
+    port: u16,
+    path: &str,
+    budget: &Budget,
+) -> Result<Vec<u8>, StatusError> {
+    match get(host, port, path, budget) {
+        Ok(bytes) => Ok(bytes),
+        Err(err @ (StatusError::Io(_) | StatusError::Timeout)) => {
+            let elapsed = budget.started.elapsed();
+            if elapsed >= budget.total {
+                return Err(err);
+            }
+            let remaining = budget.total - elapsed;
+            let backoff = Duration::from_millis(200);
+            if remaining <= backoff {
+                return Err(err);
+            }
+            thread::sleep(backoff);
+            get(host, port, path, budget)
+        }
+        Err(err) => Err(err),
+    }
 }
 
 /// Parses the JSON returned by `/INFO` into a [`ServerStatus`].
