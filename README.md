@@ -6,6 +6,12 @@
 
 [Download](#download--install) · [Screenshots](#screenshots) · [Features](#feature-overview) · [Build from Source](#building--running) · [Changelog](CHANGELOG.md)
 
+
+
+https://github.com/user-attachments/assets/2b90ce90-c847-478d-a6f1-ad7bebb1667b
+
+
+
 **ACXS Manager** is a fast, open-source desktop launcher and mod manager for **Assetto Corsa** on **Windows 10/11** — built in Rust and Tauri v2 as a standalone alternative to Content Manager. Manage cars, tracks, skins, and archives, configure Custom Shaders Patch (CSP), Sol/Pure WeatherFX, VR/Triple-screen, and Force Feedback, browse Kunos lobby & community online servers, host dedicated servers with live RCON, inspect KN5 models in a 3D showroom, and analyze `.acreplay` and live lap telemetry — all in one frameless dark-glass window.
 
 *(The legacy `egui`/`eframe` binary remains buildable from the root crate; the primary v0.4.0 desktop app is `src-tauri/` + `ui/`.)*
